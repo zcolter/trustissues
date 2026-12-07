@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go test -race -coverpkg=./internal/... -coverprofile=coverage.out ./...
+      - name: Coverage summary
+        if: matrix.os == 'ubuntu-latest'
+        run: echo "**Coverage:** $(go tool cover -func=coverage.out | tail -1 | awk '{print $NF}')" >> "$GITHUB_STEP_SUMMARY"
+
+  vuln:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  self-scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go build -o trustissues ./cmd/trustissues
+      - name: Our own workflows pass
+        run: ./trustissues workflows . --fail-on low
+      - name: Safe examples pass
+        run: |
+          ./trustissues aws --file testdata/aws/safe.json --fail-on low
+          ./trustissues workflows testdata/workflows/safe.yml --fail-on low
+      - name: Every rule fires on the vulnerable examples
+        run: |
+          ./trustissues aws --file testdata/aws --format json --fail-on none > aws.json
+          ./trustissues workflows testdata/workflows --format json --fail-on none > wf.json
+          {
+            echo "### Vulnerable examples"
+            ./trustissues aws --file testdata/aws --fail-on none
+            ./trustissues workflows testdata/workflows --fail-on none
+          } | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
+          for id in PST001 PST002 PST003 PST004 PST006; do
+            grep -q "\"$id\"" aws.json || { echo "::error::rule $id did not fire"; exit 1; }
+          done
+          for id in PGW001 PGW002 PGW003 PGW004 PGW006; do
+            grep -q "\"$id\"" wf.json || { echo "::error::rule $id did not fire"; exit 1; }
+          done
+          if ./trustissues aws --file testdata/aws > /dev/null; then
+            echo "::error::expected non-zero exit on vulnerable policies"; exit 1
+          fi
+      - name: SARIF
+        run: ./trustissues workflows . --format sarif --fail-on none --output trustissues.sarif
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: github.event.repository.visibility == 'public'
+        with:
+          sarif_file: trustissues.sarif
+          category: trustissues
+
+  dependency-review:
+    if: github.event_name == 'pull_request' && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: moderate

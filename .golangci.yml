@@ -1,0 +1,28 @@
+version: "2"
+linters:
+  enable:
+    - gosec
+    - bodyclose
+    - errorlint
+    - misspell
+    - revive
+    - unconvert
+    - unparam
+  settings:
+    revive:
+      rules:
+        - name: exported
+          disabled: true
+    gosec:
+      excludes:
+        - G304 # reading user-supplied file paths is the tool's job
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters: [errcheck, gosec]
+formatters:
+  enable:
+    - gofmt
+    - goimports
