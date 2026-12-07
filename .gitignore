@@ -1,0 +1,4 @@
+/trustissues
+*.sarif
+coverage.out
+.DS_Store
