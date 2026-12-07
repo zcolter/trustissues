@@ -1,6 +1,6 @@
 module github.com/zcolter/trustissues
 
-go 1.26.2
+go 1.26.11
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.49.0
