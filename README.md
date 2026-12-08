@@ -20,6 +20,17 @@ trustissues reads IAM trust policies and GitHub workflow files, and reports thes
 go install github.com/zcolter/trustissues/cmd/trustissues@latest
 ```
 
+Or download a binary from [releases](https://github.com/zcolter/trustissues/releases) for Linux, macOS or Windows (amd64/arm64). Each release ships checksums, SBOMs, a keyless cosign signature and SLSA build provenance. To verify one:
+
+```sh
+cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
+  --certificate-identity-regexp '^https://github.com/zcolter/trustissues/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+sha256sum --ignore-missing -c checksums.txt
+
+gh attestation verify trustissues_*_linux_amd64.tar.gz --repo zcolter/trustissues
+```
+
 ## Usage
 
 Audit every IAM role in an account. This needs only `iam:ListRoles` and `sts:GetCallerIdentity`:
